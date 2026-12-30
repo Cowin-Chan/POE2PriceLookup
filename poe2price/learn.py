@@ -7,7 +7,10 @@ class Learner:
     def __init__(self,path):
         self.path=pathlib.Path(path); self.rows=[]
         if self.path.exists():
-            self.rows=[json.loads(l) for l in self.path.read_text().splitlines() if l.strip()]
+            for l in self.path.read_text(encoding="utf-8").splitlines():
+                if not l.strip(): continue
+                try: self.rows.append(json.loads(l))
+                except Exception: continue
     def record(self,slot,affix_templates,total,listings):
         floor=None
         if listings and listings[0].get("amount") is not None:
@@ -15,7 +18,7 @@ class Learner:
         row={"t":time.time(),"slot":slot,"affixes":affix_templates,"total":total,"floor":floor}
         self.rows.append(row)
         self.path.parent.mkdir(parents=True,exist_ok=True)
-        with self.path.open("a") as f: f.write(json.dumps(row,ensure_ascii=False)+"\n")
+        with self.path.open("a",encoding="utf-8") as f: f.write(json.dumps(row,ensure_ascii=False)+"\n")
         return row
     def weights(self,slot):
         # crude measured signal: searches incl. affix with low count & floor

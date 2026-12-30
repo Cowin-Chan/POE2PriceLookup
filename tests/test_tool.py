@@ -6,6 +6,7 @@ from poe2price.affixes import select,slot_of
 from poe2price.engine import price_item
 from poe2price.cache import Cache
 from poe2price.learn import Learner
+from poe2price.trade import Trade
 from samples import BOOTS_EN,GLOVES_ZH,CURRENCY,UNIQUE
 import tempfile
 
@@ -54,6 +55,80 @@ def test_learner_records():
         assert l.weights("boots")
 def test_unique_parse():
     it=parse(UNIQUE); assert it.is_unique
+def test_parser_skips_properties_and_tags():
+    raw="""物品種類: 弓
+稀有度: 稀有
+風語
+長弓
+--------
+品質: +20% (augmented)
+物理傷害: 40-80
+暴擊率: 7.5%
+--------
+物品等級: 78
+--------
++20% 火焰抗性 (固定)
+攻擊速度提高 15% (已破裂)
+插槽中符文效果提高 10%
++15 力量 (符文)
+已汙染
+"""
+    it=parse(raw); assert it and it.item_level==78
+    texts=[a.text for a in it.affixes]
+    assert not any("物理傷害" in t or "品質" in t or "暴擊率" in t for t in texts)
+    by_text={a.text:a.kind for a in it.affixes}
+    assert by_text["+20% 火焰抗性"]=="implicit"
+    assert by_text["攻擊速度提高 15%"]=="fractured"
+    assert by_text["插槽中符文效果提高 10%"]=="explicit"
+    assert by_text["+15 力量"]=="rune"
+    slot,core,sec,junk=select(it)
+    selected=[a.text for a in core+sec]
+    assert "攻擊速度提高 15%" in selected and "+15 力量" not in selected and "+20% 火焰抗性" not in selected
+def test_stack_with_comma():
+    raw="""物品種類: 可堆疊通貨
+稀有度: 通貨
+崇高石
+--------
+堆疊數量: 1,250/5,000
+"""
+    it=parse(raw); assert it and it.stack==1250
+def test_utf8_cache_and_learner():
+    with tempfile.TemporaryDirectory() as d:
+        c=Cache(f"{d}/c.json",ttl=600); c.put(["繁中","神聖石"],{"名":"神聖石"})
+        assert Cache(f"{d}/c.json",ttl=600).get(["繁中","神聖石"])=={"名":"神聖石"}
+        l=Learner(f"{d}/log.jsonl")
+        for _ in range(3): l.record("gloves",["全部近戰技能的等級 +#"],50,[{"amount":2,"currency":"divine"}])
+        assert Learner(f"{d}/log.jsonl").weights("gloves")
+def test_trade_empty_filters_and_range_avg():
+    class MockTrade(Trade):
+        def __init__(self): super().__init__(); self.sent=[]
+        def stats(self): return {"adds # to # fire damage":"explicit.stat_fire"}
+        def _req(self,url,payload=None):
+            self.sent.append((url,payload))
+            return {"id":"q1","total":5,"result":[]}
+    mt=MockTrade()
+    # Unmatched Chinese item must NOT send an empty-filter query
+    r=price_item(parse(GLOVES_ZH),trade=mt)
+    assert r["empty_filters"] is True and r["searches"]==1 and len(mt.sent)==0
+    # Range mod uses average (10+20)/2 * 0.85 = 12.75 instead of max 20 * 0.85 = 17
+    ring=parse("""Item Class: Rings
+Rarity: Rare
+Test Ring
+Iron Ring
+--------
+Adds 10 to 20 Fire Damage
+""")
+    mt.search(ring,ring.affixes,relax=0.85)
+    assert len(mt.sent)==1
+    f0=mt.sent[0][1]["query"]["stats"][0]["filters"][0]
+    assert f0["value"]["min"]==12.75
+    # Unique fallback includes name and type even with empty stat filters
+    mt.sent.clear()
+    u=parse(UNIQUE)
+    mt.search(u,u.affixes,relax=0.85)
+    assert len(mt.sent)==1
+    qb=mt.sent[0][1]["query"]
+    assert qb["name"]=="Mist Whisper" and qb["type"]=="Makeshift Crossbow"
 if __name__=="__main__":
     fns=[v for k,v in sorted(globals().items()) if k.startswith("test_")]
     for f in fns: f(); print("PASS",f.__name__)

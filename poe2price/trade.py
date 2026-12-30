@@ -1,5 +1,5 @@
 
-import json,urllib.request,urllib.error,time,re
+import json,urllib.request,urllib.error,urllib.parse,time,re
 API="https://www.pathofexile.com/api/trade2"
 class RateLimited(Exception):
     def __init__(self,wait): self.wait=wait
@@ -46,15 +46,23 @@ class Trade:
         for a in affixes:
             sid=self.stat_id(a)
             if not sid: unmatched.append(a.text); continue
-            v=max(a.values) if a.values else 0
+            # Trade API evaluates range mods (e.g. Adds 10 to 20 Damage) by their average
+            v=sum(a.values)/len(a.values) if a.values else 0
             # level-type affixes (+2 skills) must stay exact; others relax
             exact = v<=3 and ("level" in a.template.lower() or "等級" in a.template)
             filters.append({"id":sid,"value":{"min":v if exact else round(v*relax,2)},"disabled":False})
             used.append(a.text)
-        query={"query":{"status":{"option":"securable"},
+        unid = bool(re.search(r"(?m)^(Unidentified|未鑑定)\b", item.raw or ""))
+        use_unique = item.is_unique and bool(item.name) and not unid
+        if not use_unique and not filters:
+            return {"total":0,"listings":[],"used":used,"unmatched":unmatched,"cached":False,"empty_filters":True}
+        q_body={"status":{"option":"securable"},
                 "stats":[{"type":"and","filters":filters}],
-                "filters":{"type_filters":{"filters":{"category":{"option":_category(item)}}}}},
-               "sort":{"price":"asc"}}
+                "filters":{"type_filters":{"filters":{"category":{"option":_category(item)}}}}}
+        if use_unique:
+            q_body["name"]=item.name
+            if item.base and item.base!=item.name: q_body["type"]=item.base
+        query={"query":q_body,"sort":{"price":"asc"}}
         if self.cache:
             hit=self.cache.get(["trade",self.league,query])
             if hit: return {**hit,"used":used,"unmatched":unmatched,"cached":True}
@@ -69,7 +77,6 @@ class Trade:
         out={"total":total,"listings":listings,"used":used,"unmatched":unmatched,"cached":False}
         if self.cache: self.cache.put(["trade",self.league,query],{"total":total,"listings":listings})
         return out
-import urllib.parse
 def _category(item):
     from .affixes import slot_of
     return {"boots":"armour.boots","gloves":"armour.gloves","helmet":"armour.helmet",

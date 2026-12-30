@@ -1,5 +1,5 @@
 
-from .affixes import select
+from .affixes import select,slot_of
 from .trade import RateLimited,Blocked
 def confidence(total,unmatched,searches):
     if total==0: return "低"
@@ -14,10 +14,8 @@ def price_item(item,trade=None,ninja=None,learner=None):
             return {"source":"poe.ninja","name":hit["name"],"primaryValue":hit["primaryValue"],
                     "stack":item.stack,"total_value":(hit["primaryValue"] or 0)*item.stack,
                     "confidence":"高" if hit.get("volume") else "中"}
-    slot,core,secondary,junk=select(item,learner.weights(slot_of(item)) if learner else None) \
-        if False else select(item,None)
-    if learner:
-        slot,core,secondary,junk=select(item,learner.weights(slot))
+    slot=slot_of(item)
+    slot,core,secondary,junk=select(item,learner.weights(slot) if learner else None)
     if trade is None:
         return {"source":"none","slot":slot,"core":[a.text for a in core],
                 "secondary":[a.text for a in secondary],"junk":[a.text for a in junk],
@@ -33,6 +31,8 @@ def price_item(item,trade=None,ninja=None,learner=None):
         except Blocked as e:
             return {"source":"trade","error":"blocked","detail":str(e),
                     "slot":slot,"used":[a.text for a in affixes],"confidence":"低"}
+        if result.get("empty_filters"):
+            break
         if learner:
             learner.record(slot,[a.template for a in affixes],result["total"],result["listings"])
         if result["total"]<10 and searches<2:
@@ -43,6 +43,5 @@ def price_item(item,trade=None,ninja=None,learner=None):
     return {"source":"trade","slot":slot,"total":result["total"],
             "listings":result["listings"][:5],"used":result["used"],
             "unmatched":result["unmatched"],"junk_ignored":[a.text for a in junk],
-            "searches":searches,"relax":relax,
+            "searches":searches,"relax":relax,"empty_filters":bool(result.get("empty_filters")),
             "confidence":confidence(result["total"],result["unmatched"],searches)}
-from .affixes import slot_of

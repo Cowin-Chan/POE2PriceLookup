@@ -13,6 +13,10 @@ def format_result(item,r):
     elif r.get("error")=="blocked": lines.append(f"交易網驗證擋住：{r.get('detail')}（唔繞過，請喺瀏覽器登入後再試）")
     elif r["source"]=="poe.ninja":
         lines.append(f"poe.ninja: {r['primaryValue']} (primary) x{r['stack']} = {r['total_value']}")
+    elif r.get("empty_filters"):
+        lines.append("冇詞綴對照到交易網 stat（未送出搜尋，避免查出唔相關物品）")
+        if r.get("unmatched"): lines.append("未對照到(未計): "+"; ".join(r["unmatched"]))
+        if r.get("junk_ignored"): lines.append("垃圾詞綴(唔計): "+"; ".join(r["junk_ignored"]))
     else:
         lines.append(f"掛單總數: {r.get('total')}  搜尋次數: {r.get('searches')}  放寬: {r.get('relax')}")
         for l in r.get("listings",[]): lines.append(f"  最平: {l['amount']} {l['currency']}")
@@ -34,10 +38,11 @@ def main(argv=None):
     learner=Learner(DATA/"search_log.jsonl")
     def handle(text):
         item=parse(text)
-        if not item: return
+        if not item: return False
         print(format_result(item,price_item(item,trade,ninja,learner)),flush=True)
+        return True
     if args.file:
-        handle(pathlib.Path(args.file).read_text()); return 0
+        handle(pathlib.Path(args.file).read_text(encoding="utf-8")); return 0
     if args.watch:
         try:
             import tkinter
@@ -50,11 +55,12 @@ def main(argv=None):
                 try: cur=root.clipboard_get()
                 except Exception: cur=""
                 if cur and cur!=last:
-                    last=cur; handle(cur)
-                    # append newline so same item can be re-copied (EE2 trick)
-                    try:
-                        root.clipboard_clear(); root.clipboard_append(cur+"\n"); last=cur+"\n"
-                    except Exception: pass
+                    last=cur
+                    if handle(cur):
+                        # append newline ONLY for POE2 items so same item can be re-copied (EE2 trick)
+                        try:
+                            root.clipboard_clear(); root.clipboard_append(cur+"\n"); last=cur+"\n"
+                        except Exception: pass
                 time.sleep(0.35)
         except KeyboardInterrupt:
             return 0

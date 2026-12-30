@@ -27,6 +27,18 @@ class Item:
         return self.rarity.lower() in ("unique","傳奇")
 
 SEP="--------"
+TAG_MAP={
+    "implicit":"implicit","固定":"implicit","固定詞綴":"implicit","固有":"implicit",
+    "enchant":"enchant","附魔":"enchant","汙染附魔":"enchant","污染附魔":"enchant",
+    "rune":"rune","符文":"rune",
+    "crafted":"crafted","工藝":"crafted","已工藝":"crafted",
+    "fractured":"fractured","破裂":"fractured","已破裂":"fractured",
+    "desecrated":"desecrated","褻瀆":"desecrated","已褻瀆":"desecrated",
+}
+FLAGS={
+    "corrupted","twice corrupted","mirrored","unidentified","fractured item","sanctified","foil unique",
+    "已汙染","已污染","雙重已汙染","已複製","未鑑定","破裂之物","已聖化","聖化的","貼模傳奇",
+}
 def _template(line):
     return re.sub(r"-?\d+(?:\.\d+)?", "#", line).strip()
 def _values(line):
@@ -35,16 +47,19 @@ def _values(line):
 def parse(text):
     if not text or ("Item Class" not in text and "物品種類" not in text):
         return None
+    text=text.replace("\r","")
     it=Item(raw=text)
     sections=[s.strip().splitlines() for s in text.strip().split(SEP)]
     head=sections[0]
     for line in head:
+        if "無法使用" in line or "You cannot use this item" in line:
+            continue
         if ":" in line or "：" in line:
             k,v=re.split(r"[:：]",line,1); k,v=k.strip(),v.strip()
             if k in ("Item Class","物品種類"): it.item_class=v
             elif k in ("Rarity","稀有度"): it.rarity=v
             elif k in ("Stack Size","堆疊數量"):
-                m=re.search(r"(\d+)",v); it.stack=int(m.group(1)) if m else 1
+                m=re.search(r"([\d,]+)",v); it.stack=int(m.group(1).replace(",","")) if m else 1
         elif line.strip():
             if not it.name: it.name=line.strip()
             elif not it.base: it.base=line.strip()
@@ -53,18 +68,24 @@ def parse(text):
         for line in sec:
             line=line.strip()
             if not line: continue
-            m=re.match(r"(Item Level|物品等級)[:：]\s*(\d+)",line)
+            if line.startswith("{") or (line.startswith("(") and line.endswith(")")): continue
+            if line.lower() in FLAGS or re.sub(r"\s+","",line) in FLAGS: continue
+            m=re.match(r"^(Item Level|物品等級)\s*[:：]\s*(\d+)",line)
             if m: it.item_level=int(m.group(2)); continue
-            m=re.match(r"(Stack Size|堆疊數量)[:：]\s*(\d+)",line)
-            if m: it.stack=int(m.group(2)); continue
-            if re.match(r"(Requirements|需求|Level|等級|Str|Dex|Int|力量|敏捷|智慧)[:：]",line): continue
+            m=re.match(r"^(Stack Size|堆疊數量)\s*[:：]\s*([\d,]+)",line)
+            if m: it.stack=int(m.group(2).replace(",","")); continue
+            # Skip item property / requirement / note lines (e.g. Armour: 120, 物理傷害: 40-80, 品質: +20%)
+            if re.match(r"^[^:：]{1,24}[:：]",line): continue
+            line=re.sub(r"\s*[—–-]+\s*(無法變動的值|Unscalable Value)$","",line,flags=re.I)
+            line=re.sub(r"\s*[（(](augmented|已增幅|已強化)[）)]$","",line,flags=re.I)
             kind="explicit"
-            low=line.lower()
-            if "(implicit)" in low or "（固有）" in line or "(固有)" in line: kind="implicit"
-            elif "(enchant)" in low or "附魔" in line: kind="enchant"
-            elif "(rune)" in low or "符文" in line and kind=="explicit": kind="rune"
-            clean=re.sub(r"\s*\((implicit|enchant|rune)\)\s*$","",line,flags=re.I)
-            clean=re.sub(r"\s*[（(](固有|附魔|符文)[）)]\s*$","",clean)
+            tm=re.search(r"\s*[（(]([^（）()]+)[）)]$",line)
+            clean=line
+            if tm:
+                tag_key=re.sub(r"\s+","",tm.group(1)).lower()
+                if tag_key in TAG_MAP:
+                    kind=TAG_MAP[tag_key]
+                    clean=line[:tm.start()].strip()
             if _values(clean):
                 it.affixes.append(Affix(clean,_values(clean),_template(clean),kind))
     return it

@@ -47,9 +47,11 @@ def tier(affix, slot, learned=None):
         if re.search(p,t): return 2
     return 2
 
+EXPLICIT_KINDS=("explicit","fractured","crafted","desecrated")
+
 def select(item, learned=None, max_core=3):
     slot=slot_of(item)
-    scored=[(tier(a,slot,learned),i,a) for i,a in enumerate(item.affixes) if a.kind=="explicit"]
+    scored=[(tier(a,slot,learned),i,a) for i,a in enumerate(item.affixes) if a.kind in EXPLICIT_KINDS]
     core=[a for t,i,a in sorted(scored) if t==1][:max_core]
     secondary=[a for t,i,a in sorted(scored) if t==2]
     junk=[a for t,i,a in scored if t==3]

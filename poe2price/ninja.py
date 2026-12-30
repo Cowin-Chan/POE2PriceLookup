@@ -22,7 +22,9 @@ class Ninja:
         if self.cache: self.cache.put(["ninja",self.league,typ],table)
         return table
     def lookup(self,name):
-        for typ in ("Currency","UniqueWeapons","UniqueArmours","UniqueAccessories","UniqueFlasks","UniqueJewels"):
+        for typ in ("Currency","Fragments","Runes","SoulCores","Essences","Omens","UncutGems",
+                    "Breach","Delirium","Expedition","Ritual",
+                    "UniqueWeapons","UniqueArmours","UniqueAccessories","UniqueFlasks","UniqueJewels"):
             try:
                 t=self._fetch(typ)
             except Exception:
