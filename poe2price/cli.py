@@ -1,0 +1,62 @@
+
+import argparse,json,os,pathlib,sys,time
+from .parser import parse
+from .engine import price_item
+from .cache import Cache
+from .ninja import Ninja
+from .trade import Trade
+from .learn import Learner
+DATA=pathlib.Path(__file__).resolve().parent.parent/"data"
+def format_result(item,r):
+    lines=[f"=== {item.name} ({item.base}) ==="]
+    if r.get("error")=="rate_limited": lines.append(f"交易網限流，等 {r['wait_seconds']} 秒再試")
+    elif r.get("error")=="blocked": lines.append(f"交易網驗證擋住：{r.get('detail')}（唔繞過，請喺瀏覽器登入後再試）")
+    elif r["source"]=="poe.ninja":
+        lines.append(f"poe.ninja: {r['primaryValue']} (primary) x{r['stack']} = {r['total_value']}")
+    else:
+        lines.append(f"掛單總數: {r.get('total')}  搜尋次數: {r.get('searches')}  放寬: {r.get('relax')}")
+        for l in r.get("listings",[]): lines.append(f"  最平: {l['amount']} {l['currency']}")
+        lines.append("用咗詞綴: "+"; ".join(r.get("used",[])))
+        if r.get("unmatched"): lines.append("未對照到(未計): "+"; ".join(r["unmatched"]))
+        if r.get("junk_ignored"): lines.append("垃圾詞綴(唔計): "+"; ".join(r["junk_ignored"]))
+    lines.append(f"信心: {r.get('confidence')}")
+    return "\n".join(lines)
+def main(argv=None):
+    ap=argparse.ArgumentParser(description="POE2 price checker (read-only clipboard)")
+    ap.add_argument("--league",default="Conquerors of Wraeclast")
+    ap.add_argument("--file",help="price item text from file instead of clipboard")
+    ap.add_argument("--watch",action="store_true",help="watch clipboard (Ctrl+C in game)")
+    ap.add_argument("--no-trade",action="store_true")
+    args=ap.parse_args(argv)
+    cache=Cache(DATA/"cache.json",ttl=600)
+    ninja=Ninja(args.league,cache)
+    trade=None if args.no_trade else Trade(args.league,os.environ.get("POESESSID"),cache)
+    learner=Learner(DATA/"search_log.jsonl")
+    def handle(text):
+        item=parse(text)
+        if not item: return
+        print(format_result(item,price_item(item,trade,ninja,learner)),flush=True)
+    if args.file:
+        handle(pathlib.Path(args.file).read_text()); return 0
+    if args.watch:
+        try:
+            import tkinter
+        except Exception:
+            print("tkinter unavailable; use --file",file=sys.stderr); return 2
+        root=tkinter.Tk(); root.withdraw(); last=""
+        print("Watching clipboard... Ctrl+C in game to price. Ctrl+C here to stop.")
+        try:
+            while True:
+                try: cur=root.clipboard_get()
+                except Exception: cur=""
+                if cur and cur!=last:
+                    last=cur; handle(cur)
+                    # append newline so same item can be re-copied (EE2 trick)
+                    try:
+                        root.clipboard_clear(); root.clipboard_append(cur+"\n"); last=cur+"\n"
+                    except Exception: pass
+                time.sleep(0.35)
+        except KeyboardInterrupt:
+            return 0
+    handle(sys.stdin.read()); return 0
+if __name__=="__main__": raise SystemExit(main())

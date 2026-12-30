@@ -1,0 +1,4 @@
+data/cache.json
+data/search_log.jsonl
+__pycache__/
+*.pyc
