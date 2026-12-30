@@ -1,6 +1,10 @@
 
 import json,urllib.request,urllib.parse,time
+from concurrent.futures import ThreadPoolExecutor
 BASE="https://poe.ninja/poe2/api/economy/exchange/current/overview"
+EXCHANGE_TYPES=("Currency","Fragments","Runes","SoulCores","Essences","Omens","UncutGems",
+                "Breach","Delirium","Expedition","Ritual")
+UNIQUE_TYPES=("UniqueWeapons","UniqueArmours","UniqueAccessories","UniqueFlasks","UniqueJewels")
 class Ninja:
     def __init__(self,league="Conquerors of Wraeclast",cache=None):
         self.league=league; self.cache=cache; self.tables={}
@@ -22,12 +26,22 @@ class Ninja:
         if self.cache: self.cache.put(["ninja",self.league,typ],table)
         return table
     def lookup(self,name):
-        for typ in ("Currency","Fragments","Runes","SoulCores","Essences","Omens","UncutGems",
-                    "Breach","Delirium","Expedition","Ritual",
-                    "UniqueWeapons","UniqueArmours","UniqueAccessories","UniqueFlasks","UniqueJewels"):
+        for typ in EXCHANGE_TYPES + UNIQUE_TYPES:
             try:
                 t=self._fetch(typ)
             except Exception:
                 continue
             if name.lower() in t: return {**t[name.lower()],"type":typ}
         return None
+    def all_prices(self):
+        """Return merged {lower_en_name: price_dict} across POE2 exchange categories."""
+        merged={}
+        def one(typ):
+            try: return typ, self._fetch(typ)
+            except Exception: return typ, {}
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for typ, t in pool.map(one, EXCHANGE_TYPES):
+                for k, v in t.items():
+                    if k not in merged:
+                        merged[k]={**v,"type":typ}
+        return merged

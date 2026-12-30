@@ -212,3 +212,44 @@ class PriceOverlay:
 
         self._position_and_show()
         self._schedule_hide(self.auto_hide_ms)
+
+    def show_scan_result(self, r: dict):
+        self._trade_url = ""
+        self.link_btn.pack_forget()
+        self.title_lbl.configure(text="畫面上最值錢的（OCR 掃描）")
+        self.conf_lbl.configure(text="")
+        self.sub_lbl.configure(text="由貴到平排序（poe.ninja 行情）")
+        if not r.get("ok"):
+            why = r.get("why", "")
+            msg = {
+                "no chinese": "Windows 冇裝繁中文字辨識（請喺系統語言加入繁體中文）",
+                "nothing": "畫面上冇讀到認得嘅有行情物品",
+                "no_prices": "暫時拎唔到 poe.ninja 行情，稍後再試",
+                "no_dict": "搵唔到繁中詞庫，請先跑 py scripts/sync_zh.py",
+            }.get(why, f"掃描失敗：{why or '未知錯誤'}")
+            self.big_lbl.configure(text=msg, fg=CONF_COLOR["中"])
+            self.body_lbl.configure(text="")
+            un = r.get("unmatched") or []
+            self.note_lbl.configure(text=("未對照到：" + "、".join(un[:4])) if un else "")
+            self._position_and_show()
+            self._schedule_hide(7000)
+            return
+
+        items = r.get("items") or []
+        top = items[0]
+        prefix0 = f"{top['count']}x " if top["count"] > 1 else ""
+        self.big_lbl.configure(text=f"#1 {prefix0}{top['zh']}  ≈ {top['total_value']:g}", fg=FG)
+        rows = []
+        for idx, g in enumerate(items[:10], start=1):
+            pfx = f"{g['count']}x " if g["count"] > 1 else ""
+            rows.append(f"{idx}. {pfx}{g['zh']}  —  {g['total_value']:g}")
+        self.body_lbl.configure(text="\n".join(rows))
+        notes = []
+        if len(items) > 10:
+            notes.append(f"共辨識到 {len(items)} 樣（顯示前 10 貴）")
+        un = r.get("unmatched") or []
+        if un:
+            notes.append("無行情/未認出：" + "、".join(un[:4]))
+        self.note_lbl.configure(text="\n".join(notes))
+        self._position_and_show()
+        self._schedule_hide(max(self.auto_hide_ms, 16000))

@@ -8,6 +8,7 @@ from poe2price.cache import Cache
 from poe2price.learn import Learner
 from poe2price.trade import Trade
 from poe2price.translate import Translator
+from poe2price.scanner import reconstruct_segments, scan_lines, extract_count
 from samples import BOOTS_EN,GLOVES_ZH,CURRENCY,UNIQUE
 import tempfile
 
@@ -164,9 +165,33 @@ def test_overlay_smoke():
         ov.show_loading("神聖石")
         ov.show_result(parse(CURRENCY),{"source":"poe.ninja","name":"Divine Orb","primaryValue":365.0,"stack":3,"total_value":1095.0,"confidence":"高"})
         ov.show_result(parse(BOOTS_EN),{"source":"trade","total":12,"listings":[{"amount":2,"currency":"divine"}],"used":["30% increased Movement Speed"],"unmatched":[],"junk_ignored":[],"searches":1,"relax":0.85,"trade_url":"https://www.pathofexile.com/trade2/search/poe2/Test/abc","confidence":"中"})
+        ov.show_scan_result({"ok":True,"source":"scan","items":[{"zh":"神聖石","en":"Divine Orb","count":2,"unit_value":365,"total_value":730}],"unmatched":[]})
+        ov.show_scan_result({"ok":False,"source":"scan","why":"nothing","items":[],"unmatched":[]})
         ov.hide()
     finally:
         root.destroy()
+def test_ocr_scanner_ranking_and_fuzzy():
+    assert extract_count("3x","") == 3
+    assert extract_count("","×5") == 5
+    # Simulated OCR word boxes: two columns on row 1, plus a 1-char OCR typo on row 2
+    lines=[
+        {"w":[["2x",10,10,20,20],["神聖",32,10,40,20],["石",74,10,20,20],["10x",300,10,30,20],["崇高石",334,10,60,20]]},
+        {"w":[["3x",10,50,20,20],["混沌",32,50,40,20],["右",74,50,20,20]]},  # typo: 混沌右 -> 混沌石
+    ]
+    segs=reconstruct_segments(lines)
+    assert "2x神聖石" in segs and "10x崇高石" in segs
+    class FakeBulkNinja:
+        def all_prices(self):
+            return {
+                "divine orb":{"name":"Divine Orb","primaryValue":350.0,"volume":1000,"type":"Currency"},
+                "exalted orb":{"name":"Exalted Orb","primaryValue":1.0,"volume":5000,"type":"Currency"},
+                "chaos orb":{"name":"Chaos Orb","primaryValue":12.0,"volume":2000,"type":"Currency"},
+            }
+    r=scan_lines(lines,Translator(),FakeBulkNinja())
+    assert r["ok"] is True and len(r["items"])==3
+    assert r["items"][0]["zh"]=="神聖石" and r["items"][0]["total_value"]==700.0
+    assert r["items"][1]["zh"]=="混沌石" and r["items"][1]["count"]==3 and r["items"][1]["total_value"]==36.0
+    assert r["items"][2]["zh"]=="崇高石" and r["items"][2]["count"]==10 and r["items"][2]["total_value"]==10.0
 if __name__=="__main__":
     fns=[v for k,v in sorted(globals().items()) if k.startswith("test_")]
     for f in fns: f(); print("PASS",f.__name__)
