@@ -8,7 +8,22 @@ from .trade import Trade
 from .learn import Learner
 from .translate import Translator
 from .scanner import OcrWorker, scan_lines
-DATA=pathlib.Path(__file__).resolve().parent.parent/"data"
+def _data_dir():
+    if getattr(sys,"frozen",False):
+        base=pathlib.Path(os.environ.get("APPDATA") or pathlib.Path.home())
+        return base/"POE2PriceLookup"
+    return pathlib.Path(__file__).resolve().parent.parent/"data"
+DATA=_data_dir()
+def _emit(text):
+    if sys.stdout is not None:
+        try: print(text,flush=True)
+        except Exception: pass
+    if getattr(sys,"frozen",False):
+        try:
+            DATA.mkdir(parents=True,exist_ok=True)
+            with (DATA/"app.log").open("a",encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ")+text.replace("\n"," | ")+"\n")
+        except Exception: pass
 VK_FKEYS={f"F{i}":0x6F+i for i in range(2,11)}  # F2..F10
 def format_scan(r):
     if not r.get("ok"):
@@ -83,28 +98,35 @@ def main(argv=None):
         try:
             raw=ocr.read(str(pathlib.Path(args.scan_image).resolve()))
             r=scan_lines(raw.get("lines",[]),translator,ninja) if raw.get("ok") else {"ok":False,"source":"scan","why":raw.get("why","ocr failed")}
-            print(format_scan(r),flush=True)
+            _emit(format_scan(r))
         finally:
             ocr.stop()
         return 0
     def handle(text):
         item=parse(text)
         if not item: return False
-        print(format_result(item,price_item(item,trade,ninja,learner,translator=translator)),flush=True)
+        _emit(format_result(item,price_item(item,trade,ninja,learner,translator=translator)))
         return True
     if args.file:
         handle(pathlib.Path(args.file).read_text(encoding="utf-8")); return 0
-    if args.watch:
+    # When double-clicked as a frozen .exe with no input flags, default to --watch mode
+    watch_mode = args.watch or (getattr(sys,"frozen",False) and not args.file and not args.scan_image)
+    if watch_mode:
         try:
             import tkinter
         except Exception:
-            print("tkinter unavailable; use --file",file=sys.stderr); return 2
+            if sys.stderr is not None: print("tkinter unavailable; use --file",file=sys.stderr)
+            return 2
         root=tkinter.Tk(); root.withdraw(); last=""
         overlay=None
+        ocr=OcrWorker() if not args.no_scan else None
+        def quit_app():
+            if ocr: ocr.stop()
+            try: root.quit()
+            except Exception: pass
         if not args.no_overlay:
             from .overlay import PriceOverlay
-            overlay=PriceOverlay(root)
-        ocr=OcrWorker() if not args.no_scan else None
+            overlay=PriceOverlay(root,on_quit=quit_app)
         seq=[0]; scanning=[False]
         def trigger_scan():
             if not ocr or scanning[0]: return
@@ -114,7 +136,7 @@ def main(argv=None):
                 try:
                     raw=ocr.read("CAPTURE")
                     r=scan_lines(raw.get("lines",[]),translator,ninja) if raw.get("ok") else {"ok":False,"source":"scan","why":raw.get("why","ocr failed")}
-                    print(format_scan(r),flush=True)
+                    _emit(format_scan(r))
                     if overlay:
                         root.after(0,lambda: seq[0]==sid and overlay.show_scan_result(r))
                 finally:
@@ -124,10 +146,13 @@ def main(argv=None):
         if ocr:
             hk_ok=_start_hotkey_thread(args.scan_key,lambda: root.after(0,trigger_scan))
             if not hk_ok:
-                print(f"[注意] 熱鍵 {args.scan_key} 註冊失敗（可能被其他程式佔用），可用 --scan-key F7 換鍵",flush=True)
+                _emit(f"[注意] 熱鍵 {args.scan_key} 註冊失敗（可能被其他程式佔用），可用 --scan-key F7 換鍵")
         mode="overlay + console" if overlay else "console only"
         scan_msg=f" | {args.scan_key.upper()} 掃描獎勵清單" if hk_ok else ""
-        print(f"Watching clipboard ({mode}{scan_msg})... Ctrl+C in game to price. Ctrl+C here to stop.",flush=True)
+        _emit(f"Watching clipboard ({mode}{scan_msg})... Ctrl+C in game to price. Ctrl+C here to stop.")
+        if overlay and getattr(sys,"frozen",False):
+            key_hint=f"{args.scan_key.upper()} 掃描獎勵清單" if hk_ok else "OCR 熱鍵未啟用"
+            root.after(200,lambda: overlay.show_notice("POE2 查價已啟動","Ctrl+C 查價",key_hint,ms=5000))
         def poll():
             nonlocal last
             try: cur=root.clipboard_get()
@@ -144,7 +169,7 @@ def main(argv=None):
                     if overlay: overlay.show_loading(item.name,item.base)
                     def work(it=item,sid=my_seq):
                         r=price_item(it,trade,ninja,learner,translator=translator)
-                        print(format_result(it,r),flush=True)
+                        _emit(format_result(it,r))
                         if overlay:
                             root.after(0,lambda: seq[0]==sid and overlay.show_result(it,r))
                     threading.Thread(target=work,daemon=True).start()

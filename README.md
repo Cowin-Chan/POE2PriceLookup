@@ -21,6 +21,13 @@ py scripts/sync_zh.py
 ```
 詞庫整理自 [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2)（MIT 授權），會寫入 `poe2price/data/zh.json.gz`。
 
+## 打包成單一 Windows `.exe`
+```
+py -m pip install pyinstaller
+py scripts/build_exe.py
+```
+會產出 `dist/POE2PriceLookup.exe`（約 11 MB，已內嵌繁中詞庫同 `ocr.ps1`）。雙擊即自動啟動懸浮查價＋`F6` 掃描；快取同日誌會存喺 `%APPDATA%\POE2PriceLookup`。按懸浮卡右上角「退出」即可關閉程式。
+
 ## 設計
 - Parser：繁中 + 英文物品文字（自動過濾基礎屬性、狀態旗標，支援 `(固定)`/`(已破裂)`/`(符文)` 等標籤）。
 - 繁中對照（`translate.py`）：內建 Exiled Exchange 2（MIT）繁中↔英文名稱與官方 Trade stat ID 對照表，並附單數值字元集合容錯（`LOOSE`），繁中通貨／傳奇／黃裝可直接查國際服。

@@ -37,9 +37,10 @@ def _apply_no_activate(win: tk.Toplevel):
 
 
 class PriceOverlay:
-    def __init__(self, root: tk.Tk, auto_hide_ms: int = 12000):
+    def __init__(self, root: tk.Tk, auto_hide_ms: int = 12000, on_quit=None):
         self.root = root
         self.auto_hide_ms = auto_hide_ms
+        self._on_quit = on_quit
         self._hide_job = None
         self._trade_url = ""
 
@@ -56,12 +57,12 @@ class PriceOverlay:
         self.card = tk.Frame(self.win, bg=BG, padx=14, pady=11)
         self.card.pack(fill="both", expand=True, padx=1, pady=1)
 
-        # Header row: title + confidence badge + close button
+        # Header row: title + confidence badge + quit + close button
         head = tk.Frame(self.card, bg=BG)
         head.pack(fill="x")
         self.title_lbl = tk.Label(
             head, text="", bg=BG, fg=ACCENT, font=("Microsoft JhengHei UI", 11, "bold"),
-            anchor="w", justify="left", wraplength=270
+            anchor="w", justify="left", wraplength=250
         )
         self.title_lbl.pack(side="left", fill="x", expand=True)
 
@@ -75,6 +76,15 @@ class PriceOverlay:
         )
         close_btn.pack(side="right")
         close_btn.bind("<Button-1>", lambda _e: self.hide())
+
+        if on_quit:
+            quit_btn = tk.Label(
+                head, text="退出", bg=BG, fg="#888e99", font=("Microsoft JhengHei UI", 8), cursor="hand2", padx=4
+            )
+            quit_btn.pack(side="right")
+            quit_btn.bind("<Button-1>", lambda _e: on_quit())
+            quit_btn.bind("<Enter>", lambda _e: quit_btn.configure(fg=CONF_COLOR["低"]))
+            quit_btn.bind("<Leave>", lambda _e: quit_btn.configure(fg="#888e99"))
 
         self.sub_lbl = tk.Label(
             self.card, text="", bg=BG, fg=MUTED, font=("Microsoft JhengHei UI", 9),
@@ -143,6 +153,18 @@ class PriceOverlay:
     def hide(self):
         self._hide_job = None
         self.win.withdraw()
+
+    def show_notice(self, title: str, big: str, body: str = "", ms: int = 5000):
+        self._trade_url = ""
+        self.link_btn.pack_forget()
+        self.title_lbl.configure(text=title)
+        self.conf_lbl.configure(text="")
+        self.sub_lbl.configure(text="")
+        self.big_lbl.configure(text=big, fg=ACCENT)
+        self.body_lbl.configure(text=body)
+        self.note_lbl.configure(text="按卡片右上角「退出」可關閉程式")
+        self._position_and_show()
+        self._schedule_hide(ms)
 
     def show_loading(self, item_name: str, base_name: str = ""):
         self._trade_url = ""
