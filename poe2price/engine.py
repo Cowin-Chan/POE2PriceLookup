@@ -7,9 +7,19 @@ def confidence(total,unmatched,searches):
     if total>=50: return "高"
     if total>=10: return "中"
     return "低"
-def price_item(item,trade=None,ninja=None,learner=None):
+def price_item(item,trade=None,ninja=None,learner=None,translator=None):
+    tr = translator or (getattr(trade,"translator",None) if trade else None)
     if (item.is_currency or item.is_unique) and ninja:
-        hit=ninja.lookup(item.name) or ninja.lookup(item.base)
+        cands=[item.name,item.base]
+        if tr:
+            ns=["UNIQUE"] if item.is_unique else None
+            en_name=tr.translate_name(item.name,ns) or tr.translate_name(item.name)
+            en_base=tr.translate_name(item.base,["ITEM"]) or tr.translate_name(item.base)
+            cands=[x for x in (en_name,en_base,item.name,item.base) if x]
+        hit=None
+        for cand in dict.fromkeys(cands):
+            hit=ninja.lookup(cand)
+            if hit: break
         if hit:
             return {"source":"poe.ninja","name":hit["name"],"primaryValue":hit["primaryValue"],
                     "stack":item.stack,"total_value":(hit["primaryValue"] or 0)*item.stack,
@@ -44,4 +54,5 @@ def price_item(item,trade=None,ninja=None,learner=None):
             "listings":result["listings"][:5],"used":result["used"],
             "unmatched":result["unmatched"],"junk_ignored":[a.text for a in junk],
             "searches":searches,"relax":relax,"empty_filters":bool(result.get("empty_filters")),
+            "trade_url":result.get("trade_url",""),
             "confidence":confidence(result["total"],result["unmatched"],searches)}

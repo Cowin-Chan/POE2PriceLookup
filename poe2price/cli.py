@@ -1,11 +1,12 @@
 
-import argparse,json,os,pathlib,sys,time
+import argparse,json,os,pathlib,sys,threading,time
 from .parser import parse
 from .engine import price_item
 from .cache import Cache
 from .ninja import Ninja
 from .trade import Trade
 from .learn import Learner
+from .translate import Translator
 DATA=pathlib.Path(__file__).resolve().parent.parent/"data"
 def format_result(item,r):
     lines=[f"=== {item.name} ({item.base}) ==="]
@@ -23,6 +24,7 @@ def format_result(item,r):
         lines.append("用咗詞綴: "+"; ".join(r.get("used",[])))
         if r.get("unmatched"): lines.append("未對照到(未計): "+"; ".join(r["unmatched"]))
         if r.get("junk_ignored"): lines.append("垃圾詞綴(唔計): "+"; ".join(r["junk_ignored"]))
+        if r.get("trade_url"): lines.append("交易網: "+r["trade_url"])
     lines.append(f"信心: {r.get('confidence')}")
     return "\n".join(lines)
 def main(argv=None):
@@ -31,15 +33,17 @@ def main(argv=None):
     ap.add_argument("--file",help="price item text from file instead of clipboard")
     ap.add_argument("--watch",action="store_true",help="watch clipboard (Ctrl+C in game)")
     ap.add_argument("--no-trade",action="store_true")
+    ap.add_argument("--no-overlay",action="store_true",help="disable tkinter floating overlay in --watch mode")
     args=ap.parse_args(argv)
     cache=Cache(DATA/"cache.json",ttl=600)
+    translator=Translator()
     ninja=Ninja(args.league,cache)
-    trade=None if args.no_trade else Trade(args.league,os.environ.get("POESESSID"),cache)
+    trade=None if args.no_trade else Trade(args.league,os.environ.get("POESESSID"),cache,translator=translator)
     learner=Learner(DATA/"search_log.jsonl")
     def handle(text):
         item=parse(text)
         if not item: return False
-        print(format_result(item,price_item(item,trade,ninja,learner)),flush=True)
+        print(format_result(item,price_item(item,trade,ninja,learner,translator=translator)),flush=True)
         return True
     if args.file:
         handle(pathlib.Path(args.file).read_text(encoding="utf-8")); return 0
@@ -49,19 +53,37 @@ def main(argv=None):
         except Exception:
             print("tkinter unavailable; use --file",file=sys.stderr); return 2
         root=tkinter.Tk(); root.withdraw(); last=""
-        print("Watching clipboard... Ctrl+C in game to price. Ctrl+C here to stop.")
+        overlay=None
+        if not args.no_overlay:
+            from .overlay import PriceOverlay
+            overlay=PriceOverlay(root)
+        mode="overlay + console" if overlay else "console only"
+        print(f"Watching clipboard ({mode})... Ctrl+C in game to price. Ctrl+C here to stop.",flush=True)
+        seq=[0]
+        def poll():
+            nonlocal last
+            try: cur=root.clipboard_get()
+            except Exception: cur=""
+            if cur and cur!=last:
+                last=cur
+                item=parse(cur)
+                if item:
+                    # append newline ONLY for POE2 items so same item can be re-copied (EE2 trick)
+                    try:
+                        root.clipboard_clear(); root.clipboard_append(cur+"\n"); last=cur+"\n"
+                    except Exception: pass
+                    seq[0]+=1; my_seq=seq[0]
+                    if overlay: overlay.show_loading(item.name,item.base)
+                    def work(it=item,sid=my_seq):
+                        r=price_item(it,trade,ninja,learner,translator=translator)
+                        print(format_result(it,r),flush=True)
+                        if overlay:
+                            root.after(0,lambda: seq[0]==sid and overlay.show_result(it,r))
+                    threading.Thread(target=work,daemon=True).start()
+            root.after(350,poll)
+        root.after(100,poll)
         try:
-            while True:
-                try: cur=root.clipboard_get()
-                except Exception: cur=""
-                if cur and cur!=last:
-                    last=cur
-                    if handle(cur):
-                        # append newline ONLY for POE2 items so same item can be re-copied (EE2 trick)
-                        try:
-                            root.clipboard_clear(); root.clipboard_append(cur+"\n"); last=cur+"\n"
-                        except Exception: pass
-                time.sleep(0.35)
+            root.mainloop(); return 0
         except KeyboardInterrupt:
             return 0
     handle(sys.stdin.read()); return 0

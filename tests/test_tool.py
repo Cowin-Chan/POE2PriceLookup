@@ -7,6 +7,7 @@ from poe2price.engine import price_item
 from poe2price.cache import Cache
 from poe2price.learn import Learner
 from poe2price.trade import Trade
+from poe2price.translate import Translator
 from samples import BOOTS_EN,GLOVES_ZH,CURRENCY,UNIQUE
 import tempfile
 
@@ -129,6 +130,43 @@ Adds 10 to 20 Fire Damage
     assert len(mt.sent)==1
     qb=mt.sent[0][1]["query"]
     assert qb["name"]=="Mist Whisper" and qb["type"]=="Makeshift Crossbow"
+def test_zh_translator_and_trade_wiring():
+    tr=Translator()
+    assert tr.available
+    assert tr.translate_name("神聖石")=="Divine Orb"
+    assert tr.translate_name("崇高石")=="Exalted Orb"
+    # Chinese currency -> translated to Divine Orb -> hits FakeNinja
+    zh_div=parse("""物品種類: 可堆疊通貨
+稀有度: 通貨
+神聖石
+--------
+堆疊數量: 2/10
+""")
+    r=price_item(zh_div,ninja=FakeNinja(),translator=tr)
+    assert r["source"]=="poe.ninja" and r["name"]=="Divine Orb" and r["total_value"]==730.0
+    # Chinese rare gloves -> matched via Exiled Exchange 2 stat IDs (no /data/stats needed)
+    class MockZhTrade(Trade):
+        def __init__(self): super().__init__(translator=tr); self.sent=[]
+        def stats(self): raise AssertionError("Should resolve Chinese mods from translator without /data/stats")
+        def _req(self,url,payload=None):
+            self.sent.append((url,payload))
+            return {"id":"zhq1","total":25,"result":[]}
+    mt=MockZhTrade()
+    r2=price_item(parse(GLOVES_ZH),trade=mt,translator=tr)
+    assert r2["source"]=="trade" and r2["total"]==25 and len(r2["used"])>=2
+    assert r2["trade_url"].endswith("/zhq1")
+def test_overlay_smoke():
+    import tkinter as tk
+    from poe2price.overlay import PriceOverlay
+    root=tk.Tk(); root.withdraw()
+    try:
+        ov=PriceOverlay(root,auto_hide_ms=5000)
+        ov.show_loading("神聖石")
+        ov.show_result(parse(CURRENCY),{"source":"poe.ninja","name":"Divine Orb","primaryValue":365.0,"stack":3,"total_value":1095.0,"confidence":"高"})
+        ov.show_result(parse(BOOTS_EN),{"source":"trade","total":12,"listings":[{"amount":2,"currency":"divine"}],"used":["30% increased Movement Speed"],"unmatched":[],"junk_ignored":[],"searches":1,"relax":0.85,"trade_url":"https://www.pathofexile.com/trade2/search/poe2/Test/abc","confidence":"中"})
+        ov.hide()
+    finally:
+        root.destroy()
 if __name__=="__main__":
     fns=[v for k,v in sorted(globals().items()) if k.startswith("test_")]
     for f in fns: f(); print("PASS",f.__name__)
